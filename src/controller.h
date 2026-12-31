@@ -4,6 +4,7 @@
 #pragma once
 
 #include "core/cameras.h"
+#include "core/qr.h"
 
 #include <QFileSystemWatcher>
 #include <QElapsedTimer>
@@ -46,6 +47,10 @@ public:
     Q_PROPERTY(bool gridEnabled READ gridEnabled WRITE setGridEnabled NOTIFY changed)
     Q_PROPERTY(int timerSeconds READ timerSeconds NOTIFY changed)
     Q_PROPERTY(int countdownRemaining READ countdownRemaining NOTIFY changed)
+    // The QR code in the picture: an empty title when there is none.
+    Q_PROPERTY(QString qrTitle READ qrTitle NOTIFY qrChanged)
+    Q_PROPERTY(QString qrDetail READ qrDetail NOTIFY qrChanged)
+    Q_PROPERTY(bool qrIsLink READ qrIsLink NOTIFY qrChanged)
 
 public:
     explicit Controller(bool demo, QObject *parent = nullptr);
@@ -69,6 +74,9 @@ public:
     bool gridEnabled() const { return m_gridEnabled; }
     int timerSeconds() const { return m_timerSeconds; }
     int countdownRemaining() const { return m_countdownRemaining; }
+    QString qrTitle() const { return m_qr.title; }
+    QString qrDetail() const { return m_qr.detail; }
+    bool qrIsLink() const { return m_qr.kind == QrContent::Link; }
 
     // The window's FrameItem. The camera starts once it is attached.
     Q_INVOKABLE void attach(QObject *frameItem);
@@ -81,6 +89,12 @@ public:
     Q_INVOKABLE void cycleTimer();
     Q_INVOKABLE void setGridEnabled(bool enabled);
     Q_INVOKABLE void cancelCountdown();
+    // Only ever from a tap: open the QR code's link, or copy its content.
+    Q_INVOKABLE void openQr();
+    Q_INVOKABLE void copyQr();
+    // A code with TEXT is in the picture (also OMACAM_DEMO's stand-in).
+    void showQr(const QString &text);
+    bool eventFilter(QObject *watched, QEvent *event) override;
     void setLastPhoto(const QString &path);
     // For scripts (the D-Bus "camera" action): show the camera NAME names
     // (its label, "Rear", or its node); false when there is none.
@@ -91,6 +105,7 @@ Q_SIGNALS:
     void changed();
     void busyChanged();
     void lastPhotoChanged();
+    void qrChanged();
     void toast(const QString &text);
     void firstFrame();
     void photoSaved(const QString &path, QSize size);
@@ -110,6 +125,9 @@ private:
     void sleep();
     void wake();
     QSize previewTargetSize() const;
+    bool qrAllowed() const;
+    void updateQrScan();
+    void clearQr();
 
     bool m_demo = false;
     bool m_ready = false;
@@ -149,6 +167,11 @@ private:
     int m_timerSeconds = 0, m_countdownRemaining = 0, m_recordToken = 0;
     QTimer m_countdownTimer, m_recordUiTimer;
     QElapsedTimer m_recordElapsed;
+
+    QrContent m_qr;          // never logged
+    QTimer m_qrExpiry;       // the code left the picture
+    QElapsedTimer m_qrSince; // since the chip showed this content
+    bool m_exposed = true;   // the window is on screen
 };
 
 } // namespace omacam

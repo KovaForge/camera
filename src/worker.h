@@ -22,6 +22,7 @@
 #include <QProcess>
 #include <QSocketNotifier>
 #include <QString>
+#include <QThreadPool>
 
 #include <atomic>
 #include <memory>
@@ -40,6 +41,9 @@ public:
     // NV12 frames should be emitted raw for GPU texture upload.
     void setLiveConfig(int rotation, QSize targetSize = {}, bool gpuNv12 = false);
     void setLogFps(bool on) { m_logFps = on; }
+    // From any thread: whether to look for QR codes in the live frames, and
+    // the shape (width / height, the frame's own) of the part on screen.
+    void setQrScan(bool on, double aspect);
 
     // On the worker's thread (queued).
     void open(int token, const QString &devicePath, const Mode &preview);
@@ -60,6 +64,7 @@ Q_SIGNALS:
     void fps(double perSecond);
     void recordingFinished(int token, const QString &path, const QString &error);
     void stopped(int token);
+    void qrSeen(int token, const QString &text); // untrusted: never log it
 
 private:
     struct MappedPlane {
@@ -73,6 +78,7 @@ private:
     bool startStream(const Mode &mode, QString *error);
     void stopStream();
     void onReadable();
+    void scanForQr(const void *luma);
     void finishStill(const QString &error);
     void restorePreview();
     void finishRecording(const QString &reason = {});
@@ -112,6 +118,14 @@ private:
     QString m_recordPath;
     bool m_recordAccepting = false;
     QElapsedTimer m_recordPacer;
+
+    bool m_qrOn = false;   // under m_lock
+    double m_qrAspect = 0; // under m_lock
+    QElapsedTimer m_qrPacer;
+    std::atomic<bool> m_qrBusy{false};
+    // One low-priority thread of its own, so that looking for codes holds up
+    // neither the camera nor the picture. Last: it is waited for first.
+    QThreadPool m_qrPool;
 };
 
 } // namespace omacam

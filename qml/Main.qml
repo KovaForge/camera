@@ -291,6 +291,73 @@ Window {
         }
     }
 
+    // A QR code in the picture: what it says, and what a tap does with it.
+    // Nothing happens without the tap; the content is shown as plain text.
+    Rectangle {
+        id: qrChip
+        readonly property bool shown: controller.available && controller.qrTitle !== ""
+        readonly property real textWidth: Math.min(420, window.width - 64) - qrAction.implicitWidth - 12
+        anchors {
+            horizontalCenter: parent.horizontalCenter
+            bottom: strip.top
+            // Above the 1x / 2x button where there is one.
+            bottomMargin: controller.hasTele && !controller.front ? 60 : 12
+        }
+        visible: shown
+        width: qrRow.width + 32
+        height: Math.max(44, qrRow.height + 16)
+        radius: 22
+        color: qrMouse.pressed ? "#cc333333" : "#cc000000"
+        Row {
+            id: qrRow
+            anchors.centerIn: parent
+            spacing: 12
+            Column {
+                anchors.verticalCenter: parent.verticalCenter
+                width: Math.max(qrTitleText.width, qrDetailText.visible ? qrDetailText.width : 0)
+                spacing: 2
+                Text {
+                    id: qrTitleText
+                    width: Math.min(implicitWidth, qrChip.textWidth)
+                    text: controller.qrTitle
+                    textFormat: Text.PlainText
+                    // A host name is always shown whole.
+                    wrapMode: Text.WrapAnywhere
+                    color: "white"
+                    font.family: Theme.font
+                    font.pixelSize: 14
+                    font.bold: true
+                }
+                Text {
+                    id: qrDetailText
+                    visible: text !== ""
+                    width: Math.min(implicitWidth, qrChip.textWidth)
+                    text: controller.qrDetail
+                    textFormat: Text.PlainText
+                    elide: Text.ElideRight
+                    color: "#b3ffffff"
+                    font.family: Theme.font
+                    font.pixelSize: 12
+                }
+            }
+            Text {
+                id: qrAction
+                anchors.verticalCenter: parent.verticalCenter
+                text: controller.qrIsLink ? "Open" : "Copy"
+                textFormat: Text.PlainText
+                color: "#ffd60a"
+                font.family: Theme.font
+                font.pixelSize: 14
+                font.bold: true
+            }
+        }
+        MouseArea {
+            id: qrMouse
+            anchors.fill: parent
+            onClicked: controller.qrIsLink ? controller.openQr() : controller.copyQr()
+        }
+    }
+
     // A failure, briefly.
     Rectangle {
         id: toast

@@ -7,8 +7,10 @@
 #include "worker.h"
 
 #include <QFileInfo>
+#include <QClipboard>
 #include <QDir>
 #include <QGuiApplication>
+#include <QMimeData>
 #include <QProcess>
 #include <QQuickItem>
 #include <QQuickWindow>
@@ -27,6 +29,10 @@ constexpr int StartTimeoutMs = 6000;
 // The worker gives up on a photo after 8 s without its frame; this is the
 // window's own limit, should the worker not answer at all.
 constexpr int PhotoTimeoutMs = 15000;
+// The QR chip stays this long after the code was last seen.
+constexpr int QrLingerMs = 1500;
+// A tap this soon after the chip changed was meant for what it showed before.
+constexpr int QrTapGuardMs = 400;
 
 void log(const QString &text)
 {
@@ -81,6 +87,13 @@ Controller::Controller(bool demo, QObject *parent)
         if (auto *item = qobject_cast<FrameItem *>(m_frameItem.data()))
             item->setNv12Frame(frame);
     });
+    connect(m_worker, &CameraWorker::qrSeen, this, [this](int token, const QString &text) {
+        if (token == m_token && qrAllowed())
+            showQr(text);
+    });
+    m_qrExpiry.setSingleShot(true);
+    m_qrExpiry.setInterval(QrLingerMs);
+    connect(&m_qrExpiry, &QTimer::timeout, this, &Controller::clearQr);
     m_thread.setObjectName(QStringLiteral("camera"));
     m_thread.start();
 
@@ -241,6 +254,7 @@ void Controller::select(int index)
         endPhoto();
     }
     m_current = index >= 0 && index < m_cameras.size() ? index : -1;
+    clearQr();
     m_started = false;
     m_frameSize = {};
     const int token = ++m_token;
@@ -281,6 +295,7 @@ void Controller::updateRotation()
     const bool moved = turn != m_rotation;
     m_rotation = turn;
     m_worker->setLiveConfig(turn, m_windowPixels, !m_software && m_gpuFrames);
+    updateQrScan();
     if (moved)
         Q_EMIT changed();
 }
@@ -307,6 +322,7 @@ void Controller::attach(QObject *frameItem)
             m_windowPixels = window->size() * window->devicePixelRatio();
             updateRotation();
         };
+        window->installEventFilter(this);
         connect(window, &QWindow::widthChanged, this, measure);
         connect(window, &QWindow::heightChanged, this, measure);
         m_windowPixels = window->size() * window->devicePixelRatio();
@@ -337,6 +353,7 @@ void Controller::sleep()
     const int token = ++m_token;
     m_sleepToken = token;
     log(QStringLiteral("the system is going to sleep: closing the camera"));
+    updateQrScan();
     CameraWorker *worker = m_worker;
     QMetaObject::invokeMethod(worker, [worker, token] { worker->stop(token); }, Qt::QueuedConnection);
     Q_EMIT changed();
@@ -436,7 +453,7 @@ void Controller::takePhoto()
 void Controller::setCaptureMode(int mode)
 {
     if (m_recording || m_countdownRemaining > 0 || mode < PhotoMode || mode > SquareMode) return;
-    m_captureMode = CaptureMode(mode); Q_EMIT changed();
+    m_captureMode = CaptureMode(mode); updateQrScan(); Q_EMIT changed();
 }
 
 void Controller::setGridEnabled(bool enabled)
@@ -477,7 +494,7 @@ void Controller::startRecording()
     QMetaObject::invokeMethod(worker, [worker, token, path, turn, audio] {
         worker->startRecording(token, path, turn, audio);
     }, Qt::QueuedConnection);
-    m_recordToken = token; m_recording = true; m_recordElapsed.start(); m_recordUiTimer.start(); Q_EMIT changed();
+    m_recordToken = token; m_recording = true; m_recordElapsed.start(); m_recordUiTimer.start(); updateQrScan(); Q_EMIT changed();
     Q_EMIT toast(audio == RecordingAudio::Silent ? QStringLiteral("Recording without audio")
                                             : QStringLiteral("Recording started"));
 }
@@ -492,7 +509,7 @@ void Controller::stopRecording()
 void Controller::onRecordingFinished(int token, const QString &path, const QString &error)
 {
     if (token != m_recordToken) return;
-    m_recording = false; m_recordUiTimer.stop(); Q_EMIT changed();
+    m_recording = false; m_recordUiTimer.stop(); updateQrScan(); Q_EMIT changed();
     if (error.isEmpty() && !path.isEmpty()) {
         setLastPhoto(path); Q_EMIT toast(QStringLiteral("Saved video"));
     } else Q_EMIT toast(error.isEmpty() ? QStringLiteral("Couldn't save video") : error);
@@ -525,6 +542,107 @@ void Controller::setLastPhoto(const QString &path)
 {
     m_lastPhoto = QUrl::fromLocalFile(path);
     Q_EMIT lastPhotoChanged();
+}
+
+// Photo and Square only, with the window on screen.
+bool Controller::qrAllowed() const
+{
+    return m_captureMode != VideoMode && !m_recording && !m_asleep && m_exposed;
+}
+
+void Controller::updateQrScan()
+{
+    const bool on = qrAllowed();
+    // The part of the frame that is on screen (Square: the square in it), in
+    // the frame's own orientation.
+    double aspect = 0;
+    if (m_captureMode == SquareMode)
+        aspect = 1;
+    else if (!m_windowPixels.isEmpty())
+        aspect = double(m_windowPixels.width()) / m_windowPixels.height();
+    if (aspect > 0 && (m_rotation == 90 || m_rotation == 270))
+        aspect = 1 / aspect;
+    m_worker->setQrScan(on, aspect);
+    if (!on)
+        clearQr();
+}
+
+bool Controller::eventFilter(QObject *watched, QEvent *event)
+{
+    if (event->type() == QEvent::Expose) {
+        if (auto *window = qobject_cast<QWindow *>(watched); window && window->isExposed() != m_exposed) {
+            m_exposed = window->isExposed();
+            updateQrScan();
+        }
+    }
+    return QObject::eventFilter(watched, event);
+}
+
+void Controller::showQr(const QString &text)
+{
+    const QrContent content = qrContent(text);
+    if (content.kind == QrContent::None)
+        return;
+    m_qrExpiry.start();
+    if (content.copy == m_qr.copy)
+        return;
+    m_qr = content;
+    m_qrSince.start();
+    Q_EMIT qrChanged();
+}
+
+void Controller::clearQr()
+{
+    m_qrExpiry.stop();
+    if (m_qr.kind == QrContent::None)
+        return;
+    m_qr = {};
+    Q_EMIT qrChanged();
+}
+
+void Controller::openQr()
+{
+    if (m_qr.kind != QrContent::Link || m_qrSince.elapsed() < QrTapGuardMs)
+        return;
+    const QString xdgOpen = QStandardPaths::findExecutable(QStringLiteral("xdg-open"));
+    if (xdgOpen.isEmpty()) {
+        Q_EMIT toast(QStringLiteral("No browser to open the link"));
+        return;
+    }
+    // An argument, no shell; and nothing it says goes to the journal.
+    QProcess open;
+    open.setProgram(xdgOpen);
+    open.setArguments({QString::fromLatin1(m_qr.url.toEncoded())});
+    open.setStandardOutputFile(QProcess::nullDevice());
+    open.setStandardErrorFile(QProcess::nullDevice());
+    if (!open.startDetached())
+        Q_EMIT toast(QStringLiteral("Couldn't open the link"));
+}
+
+// Marked sensitive, so that clipboard histories leave it out. wl-copy keeps
+// it after Camera closes; without it, Qt's clipboard holds it while it runs.
+void Controller::copyQr()
+{
+    if (m_qr.kind == QrContent::None || m_qrSince.elapsed() < QrTapGuardMs)
+        return;
+    const QByteArray text = m_qr.copy.toUtf8();
+    const QString wlCopy = QStandardPaths::findExecutable(QStringLiteral("wl-copy"));
+    if (!wlCopy.isEmpty()) {
+        auto *copy = new QProcess(this);
+        copy->setStandardOutputFile(QProcess::nullDevice());
+        copy->setStandardErrorFile(QProcess::nullDevice());
+        connect(copy, &QProcess::finished, copy, &QObject::deleteLater);
+        connect(copy, &QProcess::errorOccurred, copy, &QObject::deleteLater);
+        copy->start(wlCopy, {QStringLiteral("--sensitive")});
+        copy->write(text);
+        copy->closeWriteChannel();
+    } else {
+        auto *data = new QMimeData;
+        data->setText(m_qr.copy);
+        data->setData(QStringLiteral("x-kde-passwordManagerHint"), QByteArrayLiteral("secret"));
+        QGuiApplication::clipboard()->setMimeData(data);
+    }
+    Q_EMIT toast(QStringLiteral("Copied"));
 }
 
 void Controller::openLastPhoto()

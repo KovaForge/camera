@@ -1,6 +1,7 @@
 #include "worker.h"
 
 #include "core/photos.h"
+#include "core/qr.h"
 
 #include <QByteArray>
 #include <QDir>
@@ -10,6 +11,7 @@
 #include <QMetaObject>
 #include <QStandardPaths>
 #include <QTimer>
+#include <QThread>
 #include <QThreadPool>
 
 #ifdef __linux__
@@ -30,6 +32,8 @@ namespace {
 // The first frames in a new mode are dark while auto exposure settles.
 constexpr int StillSettleMs = 800;
 constexpr quint32 BufferCount = 4;
+// The least time between two looks for a QR code.
+constexpr int QrIntervalMs = 250;
 
 #ifdef __linux__
 int xioctl(int fd, unsigned long request, void *arg)
@@ -91,6 +95,8 @@ QString saveStill(const OwnedYuv &owned, int rotation, const QString &path, bool
 CameraWorker::CameraWorker(QObject *parent)
     : QObject(parent)
 {
+    m_qrPool.setMaxThreadCount(1);
+    m_qrPool.setThreadPriority(QThread::LowPriority);
 }
 
 CameraWorker::~CameraWorker()
@@ -104,6 +110,45 @@ void CameraWorker::setLiveConfig(int rotation, QSize targetSize, bool gpuNv12)
     m_liveRotation = rotation;
     m_liveTarget = targetSize;
     m_liveGpuNv12 = gpuNv12;
+}
+
+void CameraWorker::setQrScan(bool on, double aspect)
+{
+    QMutexLocker lock(&m_lock);
+    m_qrOn = on;
+    m_qrAspect = aspect;
+}
+
+// On the camera's thread, before LUMA's buffer goes back to the driver: a
+// small grey copy for the search, at most one at a time, none queued.
+void CameraWorker::scanForQr(const void *luma)
+{
+    bool on = false;
+    double aspect = 0;
+    {
+        QMutexLocker lock(&m_lock);
+        on = m_qrOn;
+        aspect = m_qrAspect;
+    }
+    if (!on || m_stillPending || m_recorder || m_qrBusy
+        || (m_qrPacer.isValid() && m_qrPacer.elapsed() < QrIntervalMs))
+        return;
+    YuvFrame frame;
+    frame.format = m_pixelFormat == PixelFormat::YUYV ? YuvFrame::YUYV : YuvFrame::NV12;
+    frame.width = m_width;
+    frame.height = m_height;
+    frame.y = static_cast<const uchar *>(luma);
+    frame.yStride = m_yStride;
+    GreyImage grey = reducedGrey(frame, aspect);
+    m_qrPacer.restart();
+    m_qrBusy = true;
+    CameraWorker *self = this;
+    const int token = m_token;
+    m_qrPool.start([self, grey = std::move(grey), token] {
+        if (const auto text = decodeQr(grey))
+            Q_EMIT self->qrSeen(token, *text);
+        self->m_qrBusy = false;
+    });
 }
 
 void CameraWorker::open(int token, const QString &devicePath, const Mode &preview)
@@ -541,6 +586,10 @@ void CameraWorker::onReadable()
         }
         if (!packed.isEmpty()) m_recorder->write(packed);
     }
+
+    if (const Buffer &b = m_buffers[buf.index];
+        !b.planes.empty() && b.planes[0].length >= size_t(m_yStride) * size_t(m_height))
+        scanForQr(b.planes[0].ptr);
 
     int rotation = 0;
     QSize target;

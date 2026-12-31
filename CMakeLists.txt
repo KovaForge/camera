@@ -9,18 +9,20 @@ option(OMACAM_BUILD_APP "Build the app (needs Qt Quick and Linux V4L2)" ON)
 option(OMACAM_BUILD_TESTS "Build the unit tests" ON)
 
 find_package(Qt6 6.5 REQUIRED COMPONENTS Core Gui)
+find_package(ZXing 3 REQUIRED) # QR codes
 qt_standard_project_setup(REQUIRES 6.5)
 add_compile_definitions(QT_NO_KEYWORDS)
 
 # What needs no camera and no window: which node is which camera, the modes,
-# photo names and the frame-to-picture conversion.
+# photo names, the frame-to-picture conversion and QR codes.
 add_library(omacam_core STATIC
     src/core/cameras.cpp src/core/cameras.h
     src/core/orientation.cpp src/core/orientation.h
     src/core/photos.cpp src/core/photos.h
+    src/core/qr.cpp src/core/qr.h
 )
 target_include_directories(omacam_core PUBLIC src)
-target_link_libraries(omacam_core PUBLIC Qt6::Core Qt6::Gui)
+target_link_libraries(omacam_core PUBLIC Qt6::Core Qt6::Gui PRIVATE ZXing::ZXing)
 
 if(OMACAM_BUILD_APP)
     find_package(Qt6 6.5 REQUIRED COMPONENTS Quick DBus GuiPrivate)
@@ -70,7 +72,7 @@ endif()
 if(OMACAM_BUILD_TESTS)
     enable_testing()
     find_package(Qt6 6.5 REQUIRED COMPONENTS Test)
-    foreach(name cameras photos convert orientation)
+    foreach(name cameras photos convert orientation qr)
         qt_add_executable(tst_${name} tests/tst_${name}.cpp)
         target_link_libraries(tst_${name} PRIVATE omacam_core Qt6::Test)
         add_test(NAME ${name} COMMAND tst_${name})
