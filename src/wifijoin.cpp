@@ -166,6 +166,8 @@ bool joinWifi(const QDBusConnection &connection, const WifiNetwork &network, con
         if (reply.type() != QDBusMessage::ReplyMessage || reply.arguments().size() < 1)
             return false;
         active = reply.arguments().first().value<QDBusObjectPath>().path();
+    } else if (cancel) {
+        return false;
     } else {
         const auto reply = bus.call(Root, Manager, QStringLiteral("AddAndActivateConnection"),
                                     {QVariant::fromValue(profile(network)), QVariant::fromValue(wifi),
@@ -178,17 +180,22 @@ bool joinWifi(const QDBusConnection &connection, const WifiNetwork &network, con
 
     QElapsedTimer waited;
     waited.start();
+    const auto activeState = [&] {
+        return bus.property(active, Manager + QStringLiteral(".Connection.Active"), QStringLiteral("State"));
+    };
     while (!cancel && waited.elapsed() < timeoutMs) {
-        const QVariant state = bus.property(active, Manager + QStringLiteral(".Connection.Active"),
-                                            QStringLiteral("State"));
+        const QVariant state = activeState();
         if (state.toUInt() == Activated)
             return true;
         if (!state.isValid() || state.toUInt() == Deactivated)
             break; // refused, or a wrong passphrase
         QThread::msleep(200);
     }
-    // Camera closing is no failure: NetworkManager goes on by itself.
-    if (!cancel && !added.isEmpty())
+    // Also when Camera closes mid-join: a profile that has not connected may
+    // hold a wrong passphrase, so it goes unless it is connected by now.
+    if (cancel && activeState().toUInt() == Activated)
+        return true;
+    if (!added.isEmpty())
         bus.call(added, Manager + QStringLiteral(".Settings.Connection"), QStringLiteral("Delete"));
     return false;
 }
