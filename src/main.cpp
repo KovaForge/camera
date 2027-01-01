@@ -182,5 +182,9 @@ int main(int argc, char **argv)
         });
     }
 
-    return app.exec();
+    const int result = app.exec();
+    // Closing can take a while: a Camera opened meanwhile must not be handed
+    // to this one.
+    server.close();
+    return result;
 }

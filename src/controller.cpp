@@ -171,11 +171,13 @@ Controller::Controller(bool demo, QObject *parent)
 Controller::~Controller()
 {
     m_joinCancel = true;
+    // Stop the camera on its thread (as the thread ends) before waiting for a
+    // join, which a hung NetworkManager can hold up.
+    m_thread.quit();
     if (m_joinThread)
         m_joinThread->wait();
-    // Stop the camera on its thread (as the thread ends); never wait long
-    // for it. A camera stuck in the kernel is left to the process's exit.
-    m_thread.quit();
+    // Never wait long for the camera. One stuck in the kernel is left to the
+    // process's exit.
     if (!m_thread.wait(3000)) {
         log(QStringLiteral("the camera did not stop in 3 s"));
         return;
