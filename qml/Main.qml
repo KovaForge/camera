@@ -302,12 +302,16 @@ Window {
         property bool link: false
         property bool wifi: false
         property bool canCopy: false
+        property bool canJoin: false
+        property string refusal: ""
+        readonly property int join: controller.qrJoin
         readonly property real widest: Math.min(420, window.width - 64)
         // A host name is never shortened: one that needs more than two lines
         // is not shown, and its link can only be copied.
         readonly property bool hostTooLong: link && hostProbe.lineCount > 2
         readonly property bool opens: link && !hostTooLong
         readonly property real textWidth: widest - 32 - 12 - qrAction.implicitWidth
+            - (qrSecond.visible ? qrSecond.implicitWidth + 24 : 0)
         function take() {
             if (controller.qrTitle === "")
                 return
@@ -316,6 +320,8 @@ Window {
             link = controller.qrIsLink
             wifi = controller.qrIsWifi
             canCopy = controller.qrCanCopy
+            canJoin = controller.qrCanJoin
+            refusal = controller.qrRefusal
         }
         Component.onCompleted: take()
         Connections {
@@ -353,6 +359,7 @@ Window {
         TextMetrics { id: openMetrics; text: "Open"; font: qrAction.font }
         Row {
             id: qrRow
+            z: 1 // Copy password beside Join takes its own taps
             anchors.centerIn: parent
             spacing: 12
             Column {
@@ -362,7 +369,8 @@ Window {
                 Text {
                     id: qrTitleText
                     width: Math.min(Math.ceil(implicitWidth), qrChip.textWidth)
-                    text: qrChip.hostTooLong ? "Long web address" : qrChip.title
+                    text: qrChip.hostTooLong ? "Long web address"
+                        : qrChip.wifi && qrChip.detail !== "" ? qrChip.detail : qrChip.title
                     textFormat: Text.PlainText
                     wrapMode: Text.WrapAnywhere
                     maximumLineCount: 2
@@ -376,7 +384,10 @@ Window {
                     id: qrDetailText
                     visible: text !== ""
                     width: Math.min(Math.ceil(implicitWidth), qrChip.textWidth)
-                    text: qrChip.hostTooLong ? "" : qrChip.detail
+                    text: qrChip.hostTooLong ? ""
+                        : !qrChip.wifi ? qrChip.detail
+                        : qrChip.join === 3 ? "Couldn't join"
+                        : qrChip.refusal !== "" ? qrChip.refusal : "Wi-Fi network"
                     textFormat: Text.PlainText
                     elide: Text.ElideRight
                     color: "#b3ffffff"
@@ -385,10 +396,30 @@ Window {
                 }
             }
             Text {
+                id: qrSecond
+                anchors.verticalCenter: parent.verticalCenter
+                visible: qrChip.canJoin && qrChip.canCopy
+                rightPadding: 12
+                text: controller.qrCopied ? "Copied" : "Copy password"
+                textFormat: Text.PlainText
+                color: "white"
+                font.family: Theme.font
+                font.pixelSize: 14
+                MouseArea {
+                    anchors.fill: parent
+                    anchors.topMargin: -14
+                    anchors.bottomMargin: -14
+                    enabled: qrChip.shown && qrSecond.visible
+                    onPressed: controller.pressQr()
+                    onClicked: controller.copyQr()
+                }
+            }
+            Text {
                 id: qrAction
                 anchors.verticalCenter: parent.verticalCenter
-                visible: qrChip.opens || qrChip.canCopy
-                text: controller.qrCopied ? "Copied" : qrChip.opens ? "Open" : qrChip.wifi ? "Copy password" : "Copy"
+                visible: qrChip.opens || qrChip.canCopy || qrChip.canJoin
+                text: qrChip.canJoin ? ["Join", "Joining…", "Joined", "Try again"][qrChip.join]
+                    : controller.qrCopied ? "Copied" : qrChip.opens ? "Open" : qrChip.wifi ? "Copy password" : "Copy"
                 textFormat: Text.PlainText
                 color: "#ffd60a"
                 font.family: Theme.font
@@ -401,7 +432,8 @@ Window {
             anchors.fill: parent
             enabled: qrChip.shown
             onPressed: controller.pressQr()
-            onClicked: qrChip.opens ? controller.openQr() : controller.copyQr()
+            onClicked: qrChip.opens ? controller.openQr()
+                : qrChip.canJoin ? controller.joinQr() : controller.copyQr()
         }
     }
 

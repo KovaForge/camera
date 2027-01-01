@@ -66,7 +66,9 @@ user-pointer buffers), so there is no zero-copy path through Qt here.
   plain text, never logged; only http and https can be opened (`xdg-open`,
   no shell), with international host names in their ASCII form. Wi-Fi
   passwords and one-time password secrets are not shown. Copy marks the
-  clipboard as sensitive.
+  clipboard as sensitive. Join (`src/wifijoin.cpp`) hands the passphrase to
+  NetworkManager over D-Bus on its own thread; it never changes a saved
+  profile, and removes the one it added when the join fails.
 - One camera streams at a time: a switch stops and closes the old node before
   the next opens, as an ISP that serves one camera at a time needs.
 - The 1×/2× button picks a back camera whose name says Telephoto. With no

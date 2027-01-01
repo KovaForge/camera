@@ -197,8 +197,6 @@ QrContent qrContent(const QString &text)
         out.copy = out.wifi.password;
         out.title = QStringLiteral("Wi-Fi network");
         out.detail = shown(out.wifi.ssid);
-        if (out.wifi.security != WifiNetwork::Open && out.wifi.password.isEmpty())
-            out.detail += QStringLiteral(" (no password in this code)");
     } else if (text.startsWith(QLatin1String("otpauth"), Qt::CaseInsensitive)) {
         out.kind = QrContent::OneTimePassword;
         out.title = QStringLiteral("Two-factor setup code");

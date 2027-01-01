@@ -8,6 +8,7 @@
 
 #include <QFileInfo>
 #include <QClipboard>
+#include <QDBusConnection>
 #include <QDir>
 #include <QGuiApplication>
 #include <QMimeData>
@@ -34,6 +35,8 @@ constexpr int QrLingerMs = 600;
 constexpr int QrCopiedMs = 1500;
 // A tap this soon after the chip changed was meant for what it showed before.
 constexpr int QrTapGuardMs = 400;
+// The chip stays this long to say how a join went.
+constexpr int QrJoinShownMs = 3000;
 
 void log(const QString &text)
 {
@@ -167,6 +170,9 @@ Controller::Controller(bool demo, QObject *parent)
 
 Controller::~Controller()
 {
+    m_joinCancel = true;
+    if (m_joinThread)
+        m_joinThread->wait();
     // Stop the camera on its thread (as the thread ends); never wait long
     // for it. A camera stuck in the kernel is left to the process's exit.
     m_thread.quit();
@@ -590,8 +596,8 @@ bool Controller::eventFilter(QObject *watched, QEvent *event)
 void Controller::showQr(const QString &text)
 {
     const QrContent content = qrContent(text);
-    if (content.kind == QrContent::None)
-        return;
+    if (content.kind == QrContent::None || m_join == Joining)
+        return; // the chip stays on the network it is joining
     // "Copied" stays its time even if the code has left the picture.
     m_qrExpiry.start(m_qrCopied.isActive() ? qMax(QrLingerMs, m_qrCopied.remainingTime()) : QrLingerMs);
     if (content.raw == m_qr.raw)
@@ -601,6 +607,36 @@ void Controller::showQr(const QString &text)
     m_qrSince.start();
     m_qrFade = true;
     Q_EMIT qrChanged();
+}
+
+void Controller::joinQr()
+{
+    if (m_join == Joining || m_qrPressed.kind != QrContent::Wifi || !canJoin(m_qrPressed.wifi))
+        return;
+    if (m_join == Joined && m_joinRaw == m_qrPressed.raw)
+        return;
+    const WifiNetwork network = m_qrPressed.wifi;
+    m_join = Joining;
+    m_joinRaw = m_qrPressed.raw;
+    m_qrExpiry.stop();
+    Q_EMIT qrChanged();
+    const auto joined = std::make_shared<bool>(false);
+    QThread *thread = QThread::create([this, network, joined] {
+        *joined = joinWifi(QDBusConnection::systemBus(), network, m_joinCancel);
+    });
+    thread->setParent(this);
+    connect(thread, &QThread::finished, this, [this, thread, joined, name = network.ssid] {
+        m_join = *joined ? Joined : JoinFailed;
+        if (m_qr.kind != QrContent::None && m_qr.raw == m_joinRaw) {
+            m_qrExpiry.start(QrJoinShownMs);
+            Q_EMIT qrChanged();
+        } else { // the chip is gone, or shows something else
+            Q_EMIT toast(*joined ? QStringLiteral("Wi-Fi joined") : QStringLiteral("Couldn't join the Wi-Fi network"));
+        }
+        thread->deleteLater();
+    });
+    m_joinThread = thread;
+    thread->start();
 }
 
 void Controller::expireQr()

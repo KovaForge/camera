@@ -5,6 +5,7 @@
 
 #include "core/cameras.h"
 #include "core/qr.h"
+#include "wifijoin.h"
 
 #include <QFileSystemWatcher>
 #include <QElapsedTimer>
@@ -13,6 +14,9 @@
 #include <QThread>
 #include <QTimer>
 #include <QUrl>
+
+#include <atomic>
+#include <memory>
 
 class QScreen;
 
@@ -28,6 +32,8 @@ class Controller : public QObject
 public:
     enum CaptureMode { PhotoMode = 0, VideoMode = 1, SquareMode = 2 };
     Q_ENUM(CaptureMode)
+    enum JoinState { NotJoined = 0, Joining = 1, Joined = 2, JoinFailed = 3 };
+    Q_ENUM(JoinState)
 
     Q_PROPERTY(bool ready READ ready NOTIFY changed)          // the cameras have been looked for
     Q_PROPERTY(bool available READ available NOTIFY changed)  // there is one to show
@@ -54,6 +60,9 @@ public:
     Q_PROPERTY(bool qrIsWifi READ qrIsWifi NOTIFY qrChanged)
     Q_PROPERTY(bool qrCanCopy READ qrCanCopy NOTIFY qrChanged)
     Q_PROPERTY(bool qrCopied READ qrCopied NOTIFY qrChanged)
+    Q_PROPERTY(bool qrCanJoin READ qrCanJoin NOTIFY qrChanged)
+    Q_PROPERTY(QString qrRefusal READ qrRefusal NOTIFY qrChanged)
+    Q_PROPERTY(JoinState qrJoin READ qrJoin NOTIFY qrChanged)
     // The chip fades when the code leaves the picture; it goes at once when
     // what it belongs to is over (another camera or mode, recording, sleep).
     Q_PROPERTY(bool qrFade READ qrFade NOTIFY qrChanged)
@@ -86,6 +95,10 @@ public:
     bool qrIsWifi() const { return m_qr.kind == QrContent::Wifi; }
     bool qrCanCopy() const { return !m_qr.copy.isEmpty(); }
     bool qrCopied() const { return m_qrCopied.isActive(); }
+    bool qrCanJoin() const { return m_qr.kind == QrContent::Wifi && canJoin(m_qr.wifi); }
+    QString qrRefusal() const { return m_qr.kind == QrContent::Wifi ? joinRefusal(m_qr.wifi) : QString(); }
+    // What became of the join of the network the chip shows.
+    JoinState qrJoin() const { return m_qr.raw == m_joinRaw ? m_join : NotJoined; }
     bool qrFade() const { return m_qrFade; }
 
     // The window's FrameItem. The camera starts once it is attached.
@@ -104,6 +117,7 @@ public:
     Q_INVOKABLE void pressQr();
     Q_INVOKABLE void openQr();
     Q_INVOKABLE void copyQr();
+    Q_INVOKABLE void joinQr(); // also only from a tap
     // A code with TEXT is in the picture (also OMACAM_DEMO's stand-in).
     void showQr(const QString &text);
     bool eventFilter(QObject *watched, QEvent *event) override;
@@ -186,6 +200,10 @@ private:
     QrContent m_qrPressed;   // what the chip showed at the touch
     QElapsedTimer m_qrSince; // since the chip showed this content
     QTimer m_qrCopied;       // the chip says "Copied"
+    JoinState m_join = NotJoined;
+    QString m_joinRaw;       // the code being joined; never logged
+    QPointer<QThread> m_joinThread;
+    std::atomic_bool m_joinCancel{false};
     int m_qrEpoch = 0;       // results with another number are too late
     bool m_qrFade = true;
     bool m_exposed = true;   // the window is on screen
