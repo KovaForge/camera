@@ -602,6 +602,7 @@ void Controller::showQr(const QString &text)
     m_qrExpiry.start(m_qrCopied.isActive() ? qMax(QrLingerMs, m_qrCopied.remainingTime()) : QrLingerMs);
     if (content.raw == m_qr.raw)
         return;
+    forgetJoin();
     m_qr = content;
     m_qrCopied.stop();
     m_qrSince.start();
@@ -631,6 +632,7 @@ void Controller::joinQr()
             m_qrExpiry.start(QrJoinShownMs);
             Q_EMIT qrChanged();
         } else { // the chip is gone, or shows something else
+            forgetJoin();
             Q_EMIT toast(*joined ? QStringLiteral("Wi-Fi joined") : QStringLiteral("Couldn't join the Wi-Fi network"));
         }
         thread->deleteLater();
@@ -639,12 +641,22 @@ void Controller::joinQr()
     thread->start();
 }
 
+void Controller::forgetJoin()
+{
+    if (m_join == Joining)
+        return;
+    m_join = NotJoined;
+    m_joinRaw.clear();
+}
+
 void Controller::expireQr()
 {
     m_qrExpiry.stop();
     m_qrCopied.stop();
     if (m_qr.kind == QrContent::None)
         return;
+    forgetJoin();
+    m_qrPressed = {};
     m_qr = {};
     m_qrFade = true;
     Q_EMIT qrChanged();
@@ -656,6 +668,7 @@ void Controller::dropQr()
     m_qrExpiry.stop();
     m_qrCopied.stop();
     m_qrPressed = {};
+    forgetJoin();
     // First no fade, then no chip: this also ends a fade under way.
     if (m_qrFade) {
         m_qrFade = false;

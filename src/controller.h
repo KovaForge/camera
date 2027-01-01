@@ -154,6 +154,7 @@ private:
     bool qrAllowed() const;
     void updateQrScan();
     void expireQr();
+    void forgetJoin(); // its code holds the passphrase; kept while a join runs
     void dropQr(); // and any result still on its way
 
     bool m_demo = false;

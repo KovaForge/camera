@@ -304,7 +304,7 @@ Window {
         property bool canCopy: false
         property bool canJoin: false
         property string refusal: ""
-        readonly property int join: controller.qrJoin
+        property int join: 0
         readonly property real widest: Math.min(420, window.width - 64)
         // A host name is never shortened: one that needs more than two lines
         // is not shown, and its link can only be copied.
@@ -322,6 +322,7 @@ Window {
             canCopy = controller.qrCanCopy
             canJoin = controller.qrCanJoin
             refusal = controller.qrRefusal
+            join = controller.qrJoin
         }
         Component.onCompleted: take()
         Connections {
