@@ -85,5 +85,19 @@ if(OMACAM_BUILD_TESTS)
         target_link_libraries(tst_wifijoin PRIVATE omacam_wifi Qt6::Test)
         add_test(NAME wifijoin COMMAND tst_wifijoin)
         set_tests_properties(wifijoin PROPERTIES TIMEOUT 60)
+        qt_add_executable(tst_controller tests/tst_controller.cpp
+            src/controller.cpp src/controller.h
+            src/frameitem.cpp src/frameitem.h
+            src/sleepguard.cpp src/sleepguard.h
+            src/worker.cpp src/worker.h
+        )
+        qt_add_resources(tst_controller "tst_controller_shaders"
+            PREFIX "/omacam/shaders"
+            BASE "${CMAKE_CURRENT_BINARY_DIR}/shaders"
+            FILES ${OMACAM_QSB_FILES}
+        )
+        target_link_libraries(tst_controller PRIVATE omacam_wifi Qt6::Gui Qt6::GuiPrivate Qt6::Quick Qt6::DBus Qt6::Test)
+        add_test(NAME controller COMMAND tst_controller)
+        set_tests_properties(controller PROPERTIES TIMEOUT 60 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endif()
 endif()
