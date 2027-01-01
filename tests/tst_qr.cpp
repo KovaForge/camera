@@ -166,10 +166,35 @@ private Q_SLOTS:
         const QrContent network = qrContent(wifi);
         QCOMPARE(network.kind, QrContent::Wifi);
         QCOMPARE(network.detail, QStringLiteral("Cafe;Guest"));
-        QCOMPARE(network.copy, wifi);
+        QCOMPARE(network.copy, QStringLiteral("hunter2"));
+        QCOMPARE(network.raw, wifi);
         const QrContent code = qrContent(QStringLiteral("otpauth://totp/me?secret=JBSWY3DP"));
         QCOMPARE(code.kind, QrContent::OneTimePassword);
         QVERIFY(!code.title.contains(QStringLiteral("JBSWY")) && code.detail.isEmpty());
+    }
+
+    void wifiCodes()
+    {
+        const WifiNetwork escaped = parseWifi(QStringLiteral("WIFI:S:a\\;b\\,c\\:d\\\"e\\\\f;T:WPA;P:p\\;\\\\\\\"w;H:true;;"));
+        QCOMPARE(escaped.ssid, QStringLiteral("a;b,c:d\"e\\f"));
+        QCOMPARE(escaped.password, QStringLiteral("p;\\\"w"));
+        QCOMPARE(escaped.security, WifiNetwork::Wpa);
+        QVERIFY(escaped.hidden);
+        QCOMPARE(parseWifi(QStringLiteral("WIFI:T:SAE;S:\"quoted\";P:\\\"kept\\\";;")).ssid, QStringLiteral("quoted"));
+        QCOMPARE(parseWifi(QStringLiteral("WIFI:T:SAE;S:x;P:\\\"kept\\\";;")).password, QStringLiteral("\"kept\""));
+        QCOMPARE(parseWifi(QString::fromUtf8("WIFI:T:WPA;S:Café 東京;P:12345678;;")).ssid, QString::fromUtf8("Café 東京"));
+        QCOMPARE(parseWifi(QStringLiteral("WIFI:T:WEP;S:x;P:abcde;;")).security, WifiNetwork::Wep);
+        QCOMPARE(parseWifi(QStringLiteral("WIFI:T:WPA;S:x;E:PEAP;P:y;;")).security, WifiNetwork::Enterprise);
+        const WifiNetwork open = parseWifi(QStringLiteral("WIFI:T:nopass;S:x;P:ignored;;"));
+        QCOMPARE(open.security, WifiNetwork::Open);
+        QVERIFY(open.password.isEmpty() && !open.hidden);
+        QVERIFY(qrContent(QStringLiteral("WIFI:T:nopass;S:x;;")).copy.isEmpty());
+        QVERIFY(qrContent(QStringLiteral("WIFI:T:WPA;S:x;;")).copy.isEmpty()); // no passphrase
+        for (const char *broken : {"WIFI:", "WIFI:;;;", "WIFI:S", "WIFI:T:WPA;P", "WIFI:\\"}) {
+            const QrContent content = qrContent(QLatin1String(broken));
+            QCOMPARE(content.kind, QrContent::Wifi);
+            QVERIFY2(content.copy.isEmpty() && content.wifi.ssid.isEmpty(), broken);
+        }
     }
 
     void textIsPlainAndShort()

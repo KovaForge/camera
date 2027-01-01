@@ -301,6 +301,7 @@ Window {
         property string detail: ""
         property bool link: false
         property bool wifi: false
+        property bool canCopy: false
         readonly property real widest: Math.min(420, window.width - 64)
         // A host name is never shortened: one that needs more than two lines
         // is not shown, and its link can only be copied.
@@ -314,6 +315,7 @@ Window {
             detail = controller.qrDetail
             link = controller.qrIsLink
             wifi = controller.qrIsWifi
+            canCopy = controller.qrCanCopy
         }
         Component.onCompleted: take()
         Connections {
@@ -385,7 +387,8 @@ Window {
             Text {
                 id: qrAction
                 anchors.verticalCenter: parent.verticalCenter
-                text: controller.qrCopied ? "Copied" : qrChip.opens ? "Open" : qrChip.wifi ? "Copy Wi-Fi" : "Copy"
+                visible: qrChip.opens || qrChip.canCopy
+                text: controller.qrCopied ? "Copied" : qrChip.opens ? "Open" : qrChip.wifi ? "Copy password" : "Copy"
                 textFormat: Text.PlainText
                 color: "#ffd60a"
                 font.family: Theme.font

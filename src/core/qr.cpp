@@ -61,25 +61,70 @@ std::optional<QUrl> webAddress(const QString &text)
     return url;
 }
 
-// The network's name from "WIFI:T:WPA;S:name;P:password;;".
-QString wifiName(const QString &text)
+// A value in double quotes means the text between them.
+QString unquoted(const QString &value, bool quoted)
 {
-    QString field;
-    for (qsizetype i = 5; i < text.size(); ++i) {
-        if (text[i] == QLatin1Char('\\') && i + 1 < text.size()) {
-            field += text[++i];
-        } else if (text[i] == QLatin1Char(';')) {
-            if (field.startsWith(QLatin1String("S:")))
-                return field.mid(2);
-            field.clear();
-        } else {
-            field += text[i];
-        }
-    }
-    return field.startsWith(QLatin1String("S:")) ? field.mid(2) : QString();
+    return quoted ? value.mid(1, value.size() - 2) : value;
 }
 
 } // namespace
+
+WifiNetwork parseWifi(const QString &text)
+{
+    WifiNetwork out;
+    QString type, field;
+    bool enterprise = false, firstEscaped = false, lastEscaped = false;
+    const auto take = [&] {
+        const qsizetype colon = field.indexOf(QLatin1Char(':'));
+        const QString key = field.left(qMax<qsizetype>(colon, 0)).toUpper();
+        const QString value = field.mid(colon + 1);
+        const bool quoted = value.size() >= 2 && value.startsWith(QLatin1Char('"'))
+            && value.endsWith(QLatin1Char('"')) && !firstEscaped && !lastEscaped;
+        if (key == QLatin1String("S"))
+            out.ssid = unquoted(value, quoted);
+        else if (key == QLatin1String("P"))
+            out.password = unquoted(value, quoted);
+        else if (key == QLatin1String("T"))
+            type = value.toUpper();
+        else if (key == QLatin1String("H"))
+            out.hidden = value.compare(QLatin1String("true"), Qt::CaseInsensitive) == 0;
+        else if (key == QLatin1String("E") || key == QLatin1String("PH2"))
+            enterprise = true;
+        field.clear();
+        firstEscaped = lastEscaped = false;
+    };
+    for (qsizetype i = 5; i < text.size(); ++i) {
+        if (text[i] == QLatin1Char('\\') && i + 1 < text.size()) {
+            // The first and last character of a value: an escaped quote is
+            // part of it, not a pair of quotes around it.
+            if (field.size() == field.indexOf(QLatin1Char(':')) + 1)
+                firstEscaped = true;
+            field += text[++i];
+            lastEscaped = true;
+        } else if (text[i] == QLatin1Char(';')) {
+            take();
+        } else {
+            field += text[i];
+            lastEscaped = false;
+        }
+    }
+    take();
+    if (enterprise || type.contains(QLatin1String("EAP")))
+        out.security = WifiNetwork::Enterprise;
+    else if (type == QLatin1String("WPA") || type == QLatin1String("WPA2"))
+        out.security = WifiNetwork::Wpa;
+    else if (type == QLatin1String("SAE") || type == QLatin1String("WPA3"))
+        out.security = WifiNetwork::Sae;
+    else if (type == QLatin1String("WEP"))
+        out.security = WifiNetwork::Wep;
+    else if (type == QLatin1String("NOPASS") || (type.isEmpty() && out.password.isEmpty()))
+        out.security = WifiNetwork::Open;
+    else
+        out.security = WifiNetwork::Unknown;
+    if (out.security == WifiNetwork::Open)
+        out.password.clear();
+    return out;
+}
 
 GreyImage reducedGrey(const YuvFrame &frame, double aspect, int maxSide)
 {
@@ -132,7 +177,7 @@ QrContent qrContent(const QString &text)
     QrContent out;
     if (text.isEmpty() || text.size() > MaxContent)
         return out;
-    out.copy = text;
+    out.raw = out.copy = text;
     if (const auto url = webAddress(text)) {
         out.kind = QrContent::Link;
         out.url = *url;
@@ -148,8 +193,12 @@ QrContent qrContent(const QString &text)
     } else if (text.startsWith(QLatin1String("WIFI:"), Qt::CaseInsensitive)) {
         // Never the password on the screen.
         out.kind = QrContent::Wifi;
+        out.wifi = parseWifi(text);
+        out.copy = out.wifi.password;
         out.title = QStringLiteral("Wi-Fi network");
-        out.detail = shown(wifiName(text));
+        out.detail = shown(out.wifi.ssid);
+        if (out.wifi.security != WifiNetwork::Open && out.wifi.password.isEmpty())
+            out.detail += QStringLiteral(" (no password in this code)");
     } else if (text.startsWith(QLatin1String("otpauth"), Qt::CaseInsensitive)) {
         out.kind = QrContent::OneTimePassword;
         out.title = QStringLiteral("Two-factor setup code");

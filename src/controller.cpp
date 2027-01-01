@@ -594,7 +594,7 @@ void Controller::showQr(const QString &text)
         return;
     // "Copied" stays its time even if the code has left the picture.
     m_qrExpiry.start(m_qrCopied.isActive() ? qMax(QrLingerMs, m_qrCopied.remainingTime()) : QrLingerMs);
-    if (content.copy == m_qr.copy)
+    if (content.raw == m_qr.raw)
         return;
     m_qr = content;
     m_qrCopied.stop();
@@ -660,11 +660,11 @@ void Controller::openQr()
 // it after Camera closes; without it, Qt's clipboard holds it while it runs.
 void Controller::copyQr()
 {
-    if (m_qrPressed.kind == QrContent::None)
+    if (m_qrPressed.copy.isEmpty())
         return;
-    const QString content = m_qrPressed.copy;
-    const auto copied = [this, content] {
-        if (m_qr.copy != content)
+    const QString content = m_qrPressed.copy, raw = m_qrPressed.raw;
+    const auto copied = [this, raw] {
+        if (m_qr.raw != raw)
             return;
         m_qrCopied.start();
         m_qrExpiry.start(QrCopiedMs);

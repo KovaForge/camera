@@ -29,13 +29,25 @@ GreyImage reducedGrey(const YuvFrame &frame, double aspect = 0, int maxSide = 96
 // The content of a QR code in IMAGE. No other barcodes are looked for.
 std::optional<QString> decodeQr(const GreyImage &image);
 
+// A network from "WIFI:T:WPA;S:name;P:password;H:true;;".
+struct WifiNetwork
+{
+    enum Security { Open, Wpa, Sae, Wep, Enterprise, Unknown };
+    QString ssid, password; // the escapes undone
+    Security security = Open;
+    bool hidden = false;
+};
+WifiNetwork parseWifi(const QString &text);
+
 struct QrContent
 {
     enum Kind { None, Link, Text, Wifi, OneTimePassword } kind = None;
-    QString copy;   // what Copy puts on the clipboard
+    QString raw;    // the whole code: tells one from another
+    QString copy;   // what Copy puts on the clipboard; empty: no Copy
     QString title;  // a link's whole host name, else what is shown of the content
     QString detail; // a link's address after the host
     QUrl url;       // Link only
+    WifiNetwork wifi; // Wifi only
 };
 QrContent qrContent(const QString &text);
 

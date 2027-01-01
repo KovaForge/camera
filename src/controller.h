@@ -52,6 +52,7 @@ public:
     Q_PROPERTY(QString qrDetail READ qrDetail NOTIFY qrChanged)
     Q_PROPERTY(bool qrIsLink READ qrIsLink NOTIFY qrChanged)
     Q_PROPERTY(bool qrIsWifi READ qrIsWifi NOTIFY qrChanged)
+    Q_PROPERTY(bool qrCanCopy READ qrCanCopy NOTIFY qrChanged)
     Q_PROPERTY(bool qrCopied READ qrCopied NOTIFY qrChanged)
     // The chip fades when the code leaves the picture; it goes at once when
     // what it belongs to is over (another camera or mode, recording, sleep).
@@ -83,6 +84,7 @@ public:
     QString qrDetail() const { return m_qr.detail; }
     bool qrIsLink() const { return m_qr.kind == QrContent::Link; }
     bool qrIsWifi() const { return m_qr.kind == QrContent::Wifi; }
+    bool qrCanCopy() const { return !m_qr.copy.isEmpty(); }
     bool qrCopied() const { return m_qrCopied.isActive(); }
     bool qrFade() const { return m_qrFade; }
 
