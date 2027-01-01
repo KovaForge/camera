@@ -17,7 +17,8 @@ QString joinRefusal(const WifiNetwork &network);
 
 // Joins NETWORK and waits for the result: a saved profile with the same name
 // and passphrase, else a new one, removed again when the join fails. Blocks,
-// so not for the window's thread. CANCEL ends the wait.
+// so not for the window's thread. CANCEL ends the wait, and a new profile that
+// is not connected by then is removed.
 bool joinWifi(const QDBusConnection &bus, const WifiNetwork &network, const std::atomic_bool &cancel,
               int timeoutMs = 30000,
               const QString &service = QStringLiteral("org.freedesktop.NetworkManager"));

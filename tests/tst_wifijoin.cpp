@@ -96,6 +96,23 @@ private Q_SLOTS:
         QCOMPARE(m_fake.calls.last(), QStringLiteral("Delete"));
     }
 
+    void closingMidJoinRemovesTheNewProfile()
+    {
+        m_fake.state = 1;
+        bool result = true;
+        std::atomic_bool cancel{false};
+        const std::unique_ptr<QThread> thread(QThread::create([&] {
+            result = joinWifi(QDBusConnection::connectToBus(QDBusConnection::SessionBus, "client"),
+                              parseWifi("WIFI:T:WPA;S:Home;P:12345678;;"), cancel, 30000, Service);
+        }));
+        thread->start();
+        QTRY_VERIFY(m_fake.calls.contains("AddAndActivateConnection"));
+        cancel = true;
+        QTRY_VERIFY(thread->isFinished());
+        QVERIFY(!result);
+        QCOMPARE(m_fake.calls.last(), QStringLiteral("Delete"));
+    }
+
     void aSavedProfileIsUsedAndNeverRemoved()
     {
         m_fake.savedPsk = "12345678";
