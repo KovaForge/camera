@@ -30,7 +30,8 @@ constexpr int StartTimeoutMs = 6000;
 // window's own limit, should the worker not answer at all.
 constexpr int PhotoTimeoutMs = 15000;
 // The QR chip stays this long after the code was last seen.
-constexpr int QrLingerMs = 1500;
+constexpr int QrLingerMs = 600;
+constexpr int QrCopiedMs = 1500;
 // A tap this soon after the chip changed was meant for what it showed before.
 constexpr int QrTapGuardMs = 400;
 
@@ -75,7 +76,8 @@ Controller::Controller(bool demo, QObject *parent)
         if (m_sleepGuard && token == m_sleepToken)
             m_sleepGuard->release();
     });
-    connect(m_worker, &CameraWorker::fps, this, [this](double perSecond) {
+    connect(m_worker, &CameraWorker::fps, this, [this](double perSecond, int qrSearches) {
+        log(QStringLiteral("QR: %1 searches").arg(qrSearches)); // a count, never content
         log(QStringLiteral("%1: %2 fps").arg(m_current >= 0 ? cameraNames().value(m_current) : QString())
                 .arg(perSecond, 0, 'f', 1));
     });
@@ -87,13 +89,16 @@ Controller::Controller(bool demo, QObject *parent)
         if (auto *item = qobject_cast<FrameItem *>(m_frameItem.data()))
             item->setNv12Frame(frame);
     });
-    connect(m_worker, &CameraWorker::qrSeen, this, [this](int token, const QString &text) {
-        if (token == m_token && qrAllowed())
+    connect(m_worker, &CameraWorker::qrSeen, this, [this](int epoch, const QString &text) {
+        if (epoch == m_qrEpoch && qrAllowed())
             showQr(text);
     });
     m_qrExpiry.setSingleShot(true);
     m_qrExpiry.setInterval(QrLingerMs);
-    connect(&m_qrExpiry, &QTimer::timeout, this, &Controller::clearQr);
+    connect(&m_qrExpiry, &QTimer::timeout, this, &Controller::expireQr);
+    m_qrCopied.setSingleShot(true);
+    m_qrCopied.setInterval(QrCopiedMs);
+    connect(&m_qrCopied, &QTimer::timeout, this, &Controller::qrChanged);
     m_thread.setObjectName(QStringLiteral("camera"));
     m_thread.start();
 
@@ -254,7 +259,7 @@ void Controller::select(int index)
         endPhoto();
     }
     m_current = index >= 0 && index < m_cameras.size() ? index : -1;
-    clearQr();
+    dropQr();
     m_started = false;
     m_frameSize = {};
     const int token = ++m_token;
@@ -353,6 +358,7 @@ void Controller::sleep()
     const int token = ++m_token;
     m_sleepToken = token;
     log(QStringLiteral("the system is going to sleep: closing the camera"));
+    dropQr();
     updateQrScan();
     CameraWorker *worker = m_worker;
     QMetaObject::invokeMethod(worker, [worker, token] { worker->stop(token); }, Qt::QueuedConnection);
@@ -441,6 +447,9 @@ void Controller::takePhoto()
     // Upright as the picture on the screen is: the sensor's turn and the
     // output's, so a photo taken in landscape is landscape.
     const int turn = m_rotation;
+    // A search already under way belongs to the picture before the photo.
+    ++m_qrEpoch;
+    updateQrScan();
     const Mode stillModeVal = *still;
     const QString path = stillPath(picturesDirectory());
     const int token = m_token;
@@ -453,7 +462,7 @@ void Controller::takePhoto()
 void Controller::setCaptureMode(int mode)
 {
     if (m_recording || m_countdownRemaining > 0 || mode < PhotoMode || mode > SquareMode) return;
-    m_captureMode = CaptureMode(mode); updateQrScan(); Q_EMIT changed();
+    m_captureMode = CaptureMode(mode); dropQr(); updateQrScan(); Q_EMIT changed();
 }
 
 void Controller::setGridEnabled(bool enabled)
@@ -562,9 +571,9 @@ void Controller::updateQrScan()
         aspect = double(m_windowPixels.width()) / m_windowPixels.height();
     if (aspect > 0 && (m_rotation == 90 || m_rotation == 270))
         aspect = 1 / aspect;
-    m_worker->setQrScan(on, aspect);
     if (!on)
-        clearQr();
+        dropQr();
+    m_worker->setQrScan(on, aspect, m_qrEpoch);
 }
 
 bool Controller::eventFilter(QObject *watched, QEvent *event)
@@ -583,26 +592,54 @@ void Controller::showQr(const QString &text)
     const QrContent content = qrContent(text);
     if (content.kind == QrContent::None)
         return;
-    m_qrExpiry.start();
+    // "Copied" stays its time even if the code has left the picture.
+    m_qrExpiry.start(m_qrCopied.isActive() ? qMax(QrLingerMs, m_qrCopied.remainingTime()) : QrLingerMs);
     if (content.copy == m_qr.copy)
         return;
     m_qr = content;
+    m_qrCopied.stop();
     m_qrSince.start();
+    m_qrFade = true;
     Q_EMIT qrChanged();
 }
 
-void Controller::clearQr()
+void Controller::expireQr()
 {
     m_qrExpiry.stop();
+    m_qrCopied.stop();
     if (m_qr.kind == QrContent::None)
         return;
     m_qr = {};
+    m_qrFade = true;
     Q_EMIT qrChanged();
+}
+
+void Controller::dropQr()
+{
+    ++m_qrEpoch;
+    m_qrExpiry.stop();
+    m_qrCopied.stop();
+    m_qrPressed = {};
+    // First no fade, then no chip: this also ends a fade under way.
+    if (m_qrFade) {
+        m_qrFade = false;
+        Q_EMIT qrChanged();
+    }
+    if (m_qr.kind != QrContent::None) {
+        m_qr = {};
+        Q_EMIT qrChanged();
+    }
+}
+
+void Controller::pressQr()
+{
+    // A chip that has only just changed was not read yet.
+    m_qrPressed = m_qr.kind != QrContent::None && m_qrSince.elapsed() >= QrTapGuardMs ? m_qr : QrContent{};
 }
 
 void Controller::openQr()
 {
-    if (m_qr.kind != QrContent::Link || m_qrSince.elapsed() < QrTapGuardMs)
+    if (m_qrPressed.kind != QrContent::Link)
         return;
     const QString xdgOpen = QStandardPaths::findExecutable(QStringLiteral("xdg-open"));
     if (xdgOpen.isEmpty()) {
@@ -612,7 +649,7 @@ void Controller::openQr()
     // An argument, no shell; and nothing it says goes to the journal.
     QProcess open;
     open.setProgram(xdgOpen);
-    open.setArguments({QString::fromLatin1(m_qr.url.toEncoded())});
+    open.setArguments({QString::fromLatin1(m_qrPressed.url.toEncoded())});
     open.setStandardOutputFile(QProcess::nullDevice());
     open.setStandardErrorFile(QProcess::nullDevice());
     if (!open.startDetached())
@@ -623,26 +660,44 @@ void Controller::openQr()
 // it after Camera closes; without it, Qt's clipboard holds it while it runs.
 void Controller::copyQr()
 {
-    if (m_qr.kind == QrContent::None || m_qrSince.elapsed() < QrTapGuardMs)
+    if (m_qrPressed.kind == QrContent::None)
         return;
-    const QByteArray text = m_qr.copy.toUtf8();
+    const QString content = m_qrPressed.copy;
+    const auto copied = [this, content] {
+        if (m_qr.copy != content)
+            return;
+        m_qrCopied.start();
+        m_qrExpiry.start(QrCopiedMs);
+        Q_EMIT qrChanged();
+    };
     const QString wlCopy = QStandardPaths::findExecutable(QStringLiteral("wl-copy"));
     if (!wlCopy.isEmpty()) {
         auto *copy = new QProcess(this);
         copy->setStandardOutputFile(QProcess::nullDevice());
         copy->setStandardErrorFile(QProcess::nullDevice());
-        connect(copy, &QProcess::finished, copy, &QObject::deleteLater);
-        connect(copy, &QProcess::errorOccurred, copy, &QObject::deleteLater);
+        connect(copy, &QProcess::finished, this, [this, copy, copied](int code, QProcess::ExitStatus status) {
+            if (code == 0 && status == QProcess::NormalExit)
+                copied();
+            else
+                Q_EMIT toast(QStringLiteral("Couldn't copy"));
+            copy->deleteLater();
+        });
+        connect(copy, &QProcess::errorOccurred, this, [this, copy](QProcess::ProcessError error) {
+            if (error != QProcess::FailedToStart)
+                return; // finished() follows
+            Q_EMIT toast(QStringLiteral("Couldn't copy"));
+            copy->deleteLater();
+        });
         copy->start(wlCopy, {QStringLiteral("--sensitive")});
-        copy->write(text);
+        copy->write(content.toUtf8());
         copy->closeWriteChannel();
     } else {
         auto *data = new QMimeData;
-        data->setText(m_qr.copy);
+        data->setText(content);
         data->setData(QStringLiteral("x-kde-passwordManagerHint"), QByteArrayLiteral("secret"));
         QGuiApplication::clipboard()->setMimeData(data);
+        copied();
     }
-    Q_EMIT toast(QStringLiteral("Copied"));
 }
 
 void Controller::openLastPhoto()

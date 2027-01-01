@@ -51,6 +51,11 @@ public:
     Q_PROPERTY(QString qrTitle READ qrTitle NOTIFY qrChanged)
     Q_PROPERTY(QString qrDetail READ qrDetail NOTIFY qrChanged)
     Q_PROPERTY(bool qrIsLink READ qrIsLink NOTIFY qrChanged)
+    Q_PROPERTY(bool qrIsWifi READ qrIsWifi NOTIFY qrChanged)
+    Q_PROPERTY(bool qrCopied READ qrCopied NOTIFY qrChanged)
+    // The chip fades when the code leaves the picture; it goes at once when
+    // what it belongs to is over (another camera or mode, recording, sleep).
+    Q_PROPERTY(bool qrFade READ qrFade NOTIFY qrChanged)
 
 public:
     explicit Controller(bool demo, QObject *parent = nullptr);
@@ -77,6 +82,9 @@ public:
     QString qrTitle() const { return m_qr.title; }
     QString qrDetail() const { return m_qr.detail; }
     bool qrIsLink() const { return m_qr.kind == QrContent::Link; }
+    bool qrIsWifi() const { return m_qr.kind == QrContent::Wifi; }
+    bool qrCopied() const { return m_qrCopied.isActive(); }
+    bool qrFade() const { return m_qrFade; }
 
     // The window's FrameItem. The camera starts once it is attached.
     Q_INVOKABLE void attach(QObject *frameItem);
@@ -89,7 +97,9 @@ public:
     Q_INVOKABLE void cycleTimer();
     Q_INVOKABLE void setGridEnabled(bool enabled);
     Q_INVOKABLE void cancelCountdown();
-    // Only ever from a tap: open the QR code's link, or copy its content.
+    // Only ever from a tap: open the QR code's link, or copy its content, as
+    // the chip showed it when the finger went down.
+    Q_INVOKABLE void pressQr();
     Q_INVOKABLE void openQr();
     Q_INVOKABLE void copyQr();
     // A code with TEXT is in the picture (also OMACAM_DEMO's stand-in).
@@ -127,7 +137,8 @@ private:
     QSize previewTargetSize() const;
     bool qrAllowed() const;
     void updateQrScan();
-    void clearQr();
+    void expireQr();
+    void dropQr(); // and any result still on its way
 
     bool m_demo = false;
     bool m_ready = false;
@@ -170,7 +181,11 @@ private:
 
     QrContent m_qr;          // never logged
     QTimer m_qrExpiry;       // the code left the picture
+    QrContent m_qrPressed;   // what the chip showed at the touch
     QElapsedTimer m_qrSince; // since the chip showed this content
+    QTimer m_qrCopied;       // the chip says "Copied"
+    int m_qrEpoch = 0;       // results with another number are too late
+    bool m_qrFade = true;
     bool m_exposed = true;   // the window is on screen
 };
 

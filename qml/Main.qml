@@ -296,18 +296,59 @@ Window {
     Rectangle {
         id: qrChip
         readonly property bool shown: controller.available && controller.qrTitle !== ""
-        readonly property real textWidth: Math.min(420, window.width - 64) - qrAction.implicitWidth - 12
+        // What is shown, kept while the chip fades out.
+        property string title: ""
+        property string detail: ""
+        property bool link: false
+        property bool wifi: false
+        readonly property real widest: Math.min(420, window.width - 64)
+        // A host name is never shortened: one that needs more than two lines
+        // is not shown, and its link can only be copied.
+        readonly property bool hostTooLong: link && hostProbe.lineCount > 2
+        readonly property bool opens: link && !hostTooLong
+        readonly property real textWidth: widest - 32 - 12 - qrAction.implicitWidth
+        function take() {
+            if (controller.qrTitle === "")
+                return
+            title = controller.qrTitle
+            detail = controller.qrDetail
+            link = controller.qrIsLink
+            wifi = controller.qrIsWifi
+        }
+        Component.onCompleted: take()
+        Connections {
+            target: controller
+            function onQrChanged() { qrChip.take() }
+        }
         anchors {
             horizontalCenter: parent.horizontalCenter
             bottom: strip.top
             // Above the 1x / 2x button where there is one.
             bottomMargin: controller.hasTele && !controller.front ? 60 : 12
         }
-        visible: shown
+        opacity: shown ? 1 : 0
+        visible: opacity > 0
+        Behavior on opacity {
+            enabled: controller.qrFade
+            NumberAnimation { duration: 180 }
+        }
         width: qrRow.width + 32
         height: Math.max(44, qrRow.height + 16)
         radius: 22
         color: qrMouse.pressed ? "#cc333333" : "#cc000000"
+        border.color: "#33ffffff"
+        border.width: 1
+        Text {
+            id: hostProbe
+            visible: false
+            // The room the title has beside "Open".
+            width: qrChip.widest - 32 - 12 - openMetrics.advanceWidth
+            text: qrChip.link ? qrChip.title : ""
+            textFormat: Text.PlainText
+            wrapMode: Text.WrapAnywhere
+            font: qrTitleText.font
+        }
+        TextMetrics { id: openMetrics; text: "Open"; font: qrAction.font }
         Row {
             id: qrRow
             anchors.centerIn: parent
@@ -318,11 +359,12 @@ Window {
                 spacing: 2
                 Text {
                     id: qrTitleText
-                    width: Math.min(implicitWidth, qrChip.textWidth)
-                    text: controller.qrTitle
+                    width: Math.min(Math.ceil(implicitWidth), qrChip.textWidth)
+                    text: qrChip.hostTooLong ? "Long web address" : qrChip.title
                     textFormat: Text.PlainText
-                    // A host name is always shown whole.
                     wrapMode: Text.WrapAnywhere
+                    maximumLineCount: 2
+                    elide: qrChip.opens ? Text.ElideNone : Text.ElideRight
                     color: "white"
                     font.family: Theme.font
                     font.pixelSize: 14
@@ -331,19 +373,19 @@ Window {
                 Text {
                     id: qrDetailText
                     visible: text !== ""
-                    width: Math.min(implicitWidth, qrChip.textWidth)
-                    text: controller.qrDetail
+                    width: Math.min(Math.ceil(implicitWidth), qrChip.textWidth)
+                    text: qrChip.hostTooLong ? "" : qrChip.detail
                     textFormat: Text.PlainText
                     elide: Text.ElideRight
                     color: "#b3ffffff"
                     font.family: Theme.font
-                    font.pixelSize: 12
+                    font.pixelSize: 13
                 }
             }
             Text {
                 id: qrAction
                 anchors.verticalCenter: parent.verticalCenter
-                text: controller.qrIsLink ? "Open" : "Copy"
+                text: controller.qrCopied ? "Copied" : qrChip.opens ? "Open" : qrChip.wifi ? "Copy Wi-Fi" : "Copy"
                 textFormat: Text.PlainText
                 color: "#ffd60a"
                 font.family: Theme.font
@@ -354,7 +396,9 @@ Window {
         MouseArea {
             id: qrMouse
             anchors.fill: parent
-            onClicked: controller.qrIsLink ? controller.openQr() : controller.copyQr()
+            enabled: qrChip.shown
+            onPressed: controller.pressQr()
+            onClicked: qrChip.opens ? controller.openQr() : controller.copyQr()
         }
     }
 

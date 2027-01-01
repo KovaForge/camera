@@ -57,10 +57,11 @@ user-pointer buffers), so there is no zero-copy path through Qt here.
   frame to an upright RGB picture in one pass on a worker thread (BT.601, as
   John Beatty's app did through libswscale), saved as a JPEG (quality 92).
 - QR codes (`src/core/qr.cpp`, zxing-cpp), in Photo and Square modes: at most
-  four times a second the camera thread samples the luma of the part on screen
+  four times a second one low-priority thread takes the frame's copy the
+  picture was given (no further copy), samples the luma of the part on screen
   into a grey picture no longer than 960 pixels on a side (NV12's Y plane, or
-  every other byte of YUYV), and one low-priority thread searches it for a QR
-  code. No frame is queued. It stops in Video mode, during a photo, while the
+  every other byte of YUYV) and searches it for a QR code. No frame is queued.
+  `OMACAM_FPS=1` also logs how many searches ran each second. It stops in Video mode, during a photo, while the
   window is not on screen and before sleep. The content is untrusted: shown as
   plain text, never logged; only http and https can be opened (`xdg-open`,
   no shell), with international host names in their ASCII form. Wi-Fi

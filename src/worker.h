@@ -41,9 +41,10 @@ public:
     // NV12 frames should be emitted raw for GPU texture upload.
     void setLiveConfig(int rotation, QSize targetSize = {}, bool gpuNv12 = false);
     void setLogFps(bool on) { m_logFps = on; }
-    // From any thread: whether to look for QR codes in the live frames, and
-    // the shape (width / height, the frame's own) of the part on screen.
-    void setQrScan(bool on, double aspect);
+    // From any thread: whether to look for QR codes in the live frames, the
+    // shape (width / height, the frame's own) of the part on screen, and the
+    // number a result carries, so that a late one can be told apart.
+    void setQrScan(bool on, double aspect, int epoch);
 
     // On the worker's thread (queued).
     void open(int token, const QString &devicePath, const Mode &preview);
@@ -61,10 +62,10 @@ Q_SIGNALS:
     void stillDone(int token, const QString &path, QSize size, const QString &error);
     void liveImage(const QImage &image);
     void liveNv12(const omacam::Nv12Frame &frame);
-    void fps(double perSecond);
+    void fps(double perSecond, int qrSearches);
     void recordingFinished(int token, const QString &path, const QString &error);
     void stopped(int token);
-    void qrSeen(int token, const QString &text); // untrusted: never log it
+    void qrSeen(int epoch, const QString &text); // untrusted: never log it
 
 private:
     struct MappedPlane {
@@ -78,7 +79,7 @@ private:
     bool startStream(const Mode &mode, QString *error);
     void stopStream();
     void onReadable();
-    void scanForQr(const void *luma);
+    void scanForQr(const QByteArray &luma, PixelFormat format, int width, int height, int stride);
     void finishStill(const QString &error);
     void restorePreview();
     void finishRecording(const QString &reason = {});
@@ -121,6 +122,8 @@ private:
 
     bool m_qrOn = false;   // under m_lock
     double m_qrAspect = 0; // under m_lock
+    int m_qrEpoch = 0;     // under m_lock
+    int m_qrSearches = 0;  // since the last frame rate
     QElapsedTimer m_qrPacer;
     std::atomic<bool> m_qrBusy{false};
     // One low-priority thread of its own, so that looking for codes holds up
