@@ -1,9 +1,11 @@
-// The QR chip's state: what is kept of a code. A stand-in
+// The QR chip's state: what is kept of a code, and what Copy runs. A stand-in
 // NetworkManager on the session bus takes the place of the system one.
 #include "controller.h"
 #include "fake_nm.h"
 
 #include <QDBusConnectionInterface>
+#include <QFile>
+#include <QTemporaryDir>
 #include <QTest>
 
 using namespace omacam;
@@ -60,6 +62,27 @@ private Q_SLOTS:
         controller.joinQr();
         QTRY_COMPARE(controller.qrJoin(), Controller::Joined);
         QVERIFY(m_fake.calls.contains(QStringLiteral("AddAndActivateConnection")));
+    }
+
+    void copyIsAlwaysText()
+    {
+        QTemporaryDir dir;
+        QFile script(dir.filePath("wl-copy"));
+        QVERIFY(script.open(QIODevice::WriteOnly));
+        script.write("#!/bin/sh\necho \"$@\" > \"$(dirname \"$0\")/args\"\ncat > \"$(dirname \"$0\")/input\"\n");
+        script.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+        script.close();
+        const QByteArray path = qgetenv("PATH");
+        qputenv("PATH", dir.path().toUtf8() + ':' + path);
+        Controller controller(true);
+        press(controller, QStringLiteral("WIFI:T:WPA;S:Home;P:GIF89a-example;;"));
+        controller.copyQr();
+        QTRY_VERIFY(controller.qrCopied());
+        qputenv("PATH", path);
+        QFile args(dir.filePath("args")), input(dir.filePath("input"));
+        QVERIFY(args.open(QIODevice::ReadOnly) && input.open(QIODevice::ReadOnly));
+        QCOMPARE(args.readAll().trimmed(), QByteArray("--sensitive --type text/plain"));
+        QCOMPARE(input.readAll(), QByteArray("GIF89a-example"));
     }
 };
 
