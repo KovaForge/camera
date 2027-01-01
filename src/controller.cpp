@@ -737,7 +737,7 @@ void Controller::copyQr()
             Q_EMIT toast(QStringLiteral("Couldn't copy"));
             copy->deleteLater();
         });
-        copy->start(wlCopy, {QStringLiteral("--sensitive")});
+        copy->start(wlCopy, {QStringLiteral("--sensitive"), QStringLiteral("--type"), QStringLiteral("text/plain")});
         copy->write(content.toUtf8());
         copy->closeWriteChannel();
     } else {
